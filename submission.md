@@ -4,8 +4,8 @@
 - **Họ và tên:**
 - **Lớp:**
 - **Link repository GitHub:**
-- **Hệ điều hành:** (Windows / macOS)
-- **Phiên bản Java, Node.js:**
+- **Hệ điều hành:** Windows
+- **Phiên bản Java, Node.js:** OpenJDK 17.0.21.0.2 LTS, Node.js v26.14.0
 
 ---
 
@@ -313,9 +313,9 @@ HTTP/1.1 400
 
 | STT | Đoạn mã lỗi | Hậu quả khi chạy thật (ví dụ bằng dữ liệu mẫu) | Cách sửa đúng |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
+| 1 | Trong `MealOrderService.listOrders(statusFilter, dateFilter)`:<br>`if (date != null) { orders = mealOrderRepository.findByDeliveryDateOrderByIdAsc(date); } else { orders = mealOrderRepository.findAllByOrderByIdAsc(); if (status != null) { ... } }` | Khối lọc `status` nằm trong nhánh `else` nên khi truyền đồng thời cả `date` và `status`, bộ lọc `status` bị bỏ qua hoàn toàn (sai mục 4.1). **Ví dụ `init.sql`:** Gọi `GET /api/orders?date=2026-12-18&status=PENDING`, thay vì chỉ trả 2 đơn `#5, #7`, hệ thống trả cả 4 đơn `#5 (PENDING), #6 (CONFIRMED), #7 (PENDING), #8 (CANCELLED)`. | Đưa khối `if (status != null) { final OrderStatus targetStatus = status; orders = orders.stream().filter(o -> o.getStatus() == targetStatus).toList(); }` ra **ngoài** `if (date != null) ... else ...` để luôn lọc được cả hai điều kiện cùng lúc. |
+| 2 | Trong `MealOrderService.remainingBoxes(menuItem, deliveryDate)`:<br>`menuItem.setDailyLimit(menuItem.getDailyLimit() - usedBoxes);`<br>`return menuItem.getDailyLimit();` | Ghi đè trực tiếp `dailyLimit` của JPA entity `MenuItem` đang được quản lý (managed entity). Khi `createOrder` hoặc `changeQuantity` (`@Transactional`) lưu đơn, Hibernate tự flush làm cột `daily_limit` trong bảng `menu_items` bị trừ vĩnh viễn cho mọi ngày khác (sai mục 3). **Ví dụ `init.sql`:** Món `#1` (`daily_limit = 60`), ngày `2026-12-18` đơn `#5` (40) và `#6` (15) đã giữ 55 suất. Khi tăng đơn `#5` lên 45 suất, `daily_limit` của Món `#1` trong MySQL bị cập nhật tụt từ `60` xuống `5`; sau đó tạo đơn mới 10 suất Món `#1` cho ngày trống `2026-12-25` sẽ bị chặn oan `409`. | Không gọi `menuItem.setDailyLimit(...)`; chỉ tính trên biến cục bộ và trả về: `return Math.max(0, menuItem.getDailyLimit() - usedBoxes);`. |
+| 3 | Trong `MealOrderService.changeQuantity(orderId, newQuantity)`:<br>`if (order.getDeliveryDate().isBefore(today)) { throw new ApiException(HttpStatus.CONFLICT, "..."); }` | Chỉ chặn đơn có `deliveryDate < TODAY` mà bỏ lọt trường hợp `deliveryDate == TODAY` (sai quy tắc mục 4.2: đã tới ngày giao `deliveryDate <= TODAY` phải trả `409`). **Ví dụ `init.sql`:** Với `TODAY = 2026-12-16`, gọi `POST /api/orders/1/quantity` với `{"newQuantity": 35}` cho Đơn `#1` (`CONFIRMED`, `deliveryDate = 2026-12-16`, `30` suất) hoặc Đơn `#2` (`PENDING`, `deliveryDate = 2026-12-16`), hệ thống không chặn `409` mà vẫn cho phép tăng suất thành công ngay trong ngày giao. | Đổi điều kiện thành `!order.getDeliveryDate().isAfter(today)` (tức `deliveryDate <= TODAY` → ném `409 Conflict`), đồng thời kết hợp kiểm tra mốc giờ chốt bếp cho `TODAY + 1` theo đặc tả. |
 
 ---
 
@@ -324,5 +324,53 @@ HTTP/1.1 400
 Dán kết quả `git log --oneline`, `git diff --stat <commit đầu> HEAD`, `git status` và `npm run build` (trong `frontend/`). Ghi 1–2 câu nhận xét: có tệp nào bị sửa ngoài phạm vi không.
 
 ```text
-(Dán kết quả tại đây)
+=== 1. git log --oneline ===
+4ae8c16 feat: add order delivery billing, VAT calculation, and daily report (4.3)
+8d3780e feat: implement meal quantity increase with tiered fee and history (4.2)
+b66814e feat: fix order capacity check, add date filter and order confirmation (4.1)
+73e4197 up
+2a349e3 up
+
+=== 2. git diff --stat 2a349e3 HEAD ===
+ AGENTS.md                                          |  30 ++
+ PLAN.md                                            |  94 ++++++
+ SPEC.md                                            | 152 +++++++++
+ .../controller/MealOrderController.java            |  35 +-
+ .../cateringbox/controller/ReportController.java   |  23 ++
+ .../com/cateringbox/dto/DailyReportResponse.java   |  49 +++
+ .../com/cateringbox/dto/DeliverOrderRequest.java   |  15 +
+ .../com/cateringbox/dto/IncreaseOrderRequest.java  |  13 +
+ .../com/cateringbox/dto/IncreaseOrderResponse.java |  29 ++
+ .../com/cateringbox/model/OrderModification.java   |  68 ++++
+ .../repository/MealOrderRepository.java            |  14 +
+ .../repository/OrderModificationRepository.java    |   9 +
+ .../com/cateringbox/service/MealOrderService.java  | 242 ++++++++++++++
+ .../src/main/resources/application.properties      |   1 +
+ .../cateringbox/service/MealOrderBillingTest.java  |  59 ++++
+ cateringbox-order/frontend/src/App.jsx             | 358 ++++++++++++++++++++-
+ cateringbox-order/frontend/src/api/ordersApi.js    |  45 ++-
+ cateringbox-order/frontend/src/styles.css          |  64 ++++
+ submission.md                                      | 262 ++++++++++++++-
+ 19 files changed, 1548 insertions(+), 14 deletions(-)
+
+=== 3. git status (sau khi commit đầy đủ) ===
+On branch master
+nothing to commit, working tree clean
+
+=== 4. npm run build (trong cateringbox-order/frontend/) ===
+> cateringbox-frontend@1.0.0 build
+> vite build
+
+vite v5.4.21 building for production...
+transforming...
+✓ 32 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.42 kB │ gzip:  0.28 kB
+dist/assets/index-CshF-VeD.css    2.12 kB │ gzip:  0.82 kB
+dist/assets/index-C1RgCgik.js   154.20 kB │ gzip: 49.22 kB
+✓ built in 540ms
+
+=== Nhận xét phạm vi sửa ===
+Toàn bộ các tệp thêm/sửa đều nằm đúng trong phạm vi tài liệu chuẩn bị (AGENTS.md, SPEC.md, PLAN.md), phiếu nộp bài (submission.md) và mã nguồn nghiệp vụ mục 4.1–4.3 của Backend/Frontend. Không có bất kỳ tệp nào bị sửa ngoài phạm vi (sample-agent.diff, database/init.sql, build.gradle... đều giữ nguyên bản gốc), và không có tệp bí mật (.env) hay thư mục build/node_modules nào bị đưa vào Git.
 ```

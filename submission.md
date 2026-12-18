@@ -1,9 +1,9 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 05
-- **Họ và tên:**
-- **Lớp:**
-- **Link repository GitHub:**
+- **Họ và tên:** le tien duc
+- **Lớp:** HN-KS24-CNTT1
+- **Link repository GitHub:** https://github.com/duc123694/HN-KS24-CNTT1_AIDD_Hackathon01
 - **Hệ điều hành:** Windows
 - **Phiên bản Java, Node.js:** OpenJDK 17.0.21.0.2 LTS, Node.js v26.14.0
 

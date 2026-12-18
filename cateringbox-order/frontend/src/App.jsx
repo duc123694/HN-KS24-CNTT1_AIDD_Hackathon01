@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { confirmOrder, createOrder, fetchHealth, fetchMenuItems, fetchOrders } from "./api/ordersApi";
+import {
+  confirmOrder,
+  createOrder,
+  fetchHealth,
+  fetchMenuItems,
+  fetchOrderHistory,
+  fetchOrders,
+  increaseOrder,
+} from "./api/ordersApi";
 
 const INITIAL_FORM = {
   menuItemId: "1",
@@ -7,6 +15,8 @@ const INITIAL_FORM = {
   deliveryDate: "2026-12-18",
   quantity: "10",
 };
+
+const HISTORY_STORAGE_KEY = "cateringbox_active_history_order_id";
 
 const STATUS_LABELS = {
   PENDING: "Chờ xác nhận",
@@ -25,13 +35,33 @@ export default function App() {
   const [filters, setFilters] = useState({ status: "", date: "" });
   const [banner, setBanner] = useState(null);
 
+  const [increaseTarget, setIncreaseTarget] = useState(null);
+  const [newQuantityInput, setNewQuantityInput] = useState("");
+  const [historyView, setHistoryView] = useState(null);
+
   async function refreshList(nextFilters = filters) {
     try {
       const [healthData, ordersData] = await Promise.all([fetchHealth(), fetchOrders(nextFilters)]);
       setToday(healthData.today);
       setOrders(ordersData.orders);
+      return ordersData.orders;
     } catch (err) {
       setBanner({ type: "err", text: err.message });
+      return null;
+    }
+  }
+
+  async function loadHistory(orderId, silentIfNotFound = false) {
+    try {
+      const data = await fetchOrderHistory(orderId);
+      setHistoryView({ orderId: Number(orderId), items: data.history || [] });
+      sessionStorage.setItem(HISTORY_STORAGE_KEY, String(orderId));
+    } catch (err) {
+      if (silentIfNotFound) {
+        sessionStorage.removeItem(HISTORY_STORAGE_KEY);
+      } else {
+        setBanner({ type: "err", text: err.message });
+      }
     }
   }
 
@@ -40,6 +70,11 @@ export default function App() {
     fetchMenuItems()
       .then((data) => setMenuItems(data.menuItems))
       .catch((err) => setBanner({ type: "err", text: err.message }));
+
+    const savedHistoryId = sessionStorage.getItem(HISTORY_STORAGE_KEY);
+    if (savedHistoryId) {
+      loadHistory(Number(savedHistoryId), true);
+    }
   }, []);
 
   async function handleCreate(event) {
@@ -64,11 +99,42 @@ export default function App() {
     }
   }
 
+  function openIncreaseForm(order) {
+    setIncreaseTarget(order);
+    setNewQuantityInput(String(order.quantity + 5));
+  }
+
+  async function handleIncreaseSubmit(event) {
+    event.preventDefault();
+    if (!increaseTarget) return;
+    try {
+      const parsedQty = newQuantityInput === "" ? null : Number(newQuantityInput);
+      const data = await increaseOrder(increaseTarget.id, parsedQty);
+      setBanner({
+        type: "ok",
+        text: `Đã tăng suất đơn #${data.order.id} lên ${data.order.quantity} suất · Phí lần này: ${money(data.fee)}`,
+      });
+      setIncreaseTarget(null);
+      setHistoryView({ orderId: data.order.id, items: data.history || [] });
+      sessionStorage.setItem(HISTORY_STORAGE_KEY, String(data.order.id));
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  function closeHistoryView() {
+    setHistoryView(null);
+    sessionStorage.removeItem(HISTORY_STORAGE_KEY);
+  }
+
   function changeFilter(field, value) {
     const next = { ...filters, [field]: value };
     setFilters(next);
     refreshList(next);
   }
+
+  const historyOrder = historyView ? orders.find((o) => o.id === historyView.orderId) : null;
 
   return (
     <div>
@@ -102,6 +168,80 @@ export default function App() {
           <button type="submit">Tạo đơn</button>
         </form>
       </div>
+
+      {increaseTarget && (
+        <div className="card subpanel">
+          <h3>
+            Tăng số suất – Đơn #{increaseTarget.id} ({increaseTarget.companyName})
+          </h3>
+          <div className="meta">
+            Món: {increaseTarget.menuItem?.name} · Ngày giao: {increaseTarget.deliveryDate} · Hiện tại:{" "}
+            <strong>{increaseTarget.quantity} suất</strong> · Đã tăng: {increaseTarget.modifyCount}/2 lần
+          </div>
+          <form className="inline-form" onSubmit={handleIncreaseSubmit}>
+            <label className="filter-label">
+              Số suất mới (tối đa +30 suất/lần):
+              <input
+                type="number"
+                value={newQuantityInput}
+                onChange={(e) => setNewQuantityInput(e.target.value)}
+              />
+            </label>
+            <button type="submit">Xác nhận tăng suất</button>
+            <button type="button" className="secondary" onClick={() => setIncreaseTarget(null)}>
+              Đóng
+            </button>
+          </form>
+        </div>
+      )}
+
+      {historyView && (
+        <div className="card subpanel">
+          <div className="panel-header">
+            <h3>
+              Lịch sử tăng suất – Đơn #{historyView.orderId}
+              {historyOrder ? ` (${historyOrder.companyName})` : ""}
+            </h3>
+            <button type="button" className="secondary" onClick={closeHistoryView}>
+              Đóng lịch sử
+            </button>
+          </div>
+          {historyOrder && (
+            <div className="meta">
+              Số lần đã tăng: {historyOrder.modifyCount}/2 · Tổng phí tăng suất cộng dồn:{" "}
+              <strong>{money(historyOrder.addedAmount)}</strong>
+            </div>
+          )}
+          {historyView.items.length === 0 ? (
+            <div className="empty-note">Chưa có bản ghi lịch sử tăng suất nào trong MySQL cho đơn này.</div>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Lần</th>
+                  <th>Số suất cũ</th>
+                  <th>Số suất mới</th>
+                  <th>Số suất thêm</th>
+                  <th>Phí tăng suất</th>
+                  <th>Ngày thực hiện</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historyView.items.map((item, idx) => (
+                  <tr key={item.id || idx}>
+                    <td>{idx + 1}</td>
+                    <td>{item.oldQuantity}</td>
+                    <td>{item.newQuantity}</td>
+                    <td>+{item.addedQuantity}</td>
+                    <td>{money(item.fee)}</td>
+                    <td>{item.modifiedDate}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
 
       <div className="card">
         <div className="filter-row">
@@ -145,15 +285,26 @@ export default function App() {
                 <td>{order.menuItem?.name}</td>
                 <td>{order.companyName}</td>
                 <td>{order.deliveryDate}</td>
-                <td>{order.quantity}</td>
+                <td>
+                  {order.quantity}
+                  {order.modifyCount > 0 && <span className="badge-mod"> (+{order.modifyCount} lần)</span>}
+                </td>
                 <td>{money(order.baseAmount + order.addedAmount)}</td>
                 <td>{STATUS_LABELS[order.status] || order.status}</td>
-                <td>
+                <td className="actions-cell">
                   {order.status === "PENDING" && (
                     <button type="button" onClick={() => handleConfirm(order.id)}>
                       Xác nhận
                     </button>
                   )}
+                  {(order.status === "PENDING" || order.status === "CONFIRMED") && (
+                    <button type="button" className="accent" onClick={() => openIncreaseForm(order)}>
+                      Tăng suất
+                    </button>
+                  )}
+                  <button type="button" className="secondary" onClick={() => loadHistory(order.id)}>
+                    Lịch sử ({order.modifyCount})
+                  </button>
                 </td>
               </tr>
             ))}

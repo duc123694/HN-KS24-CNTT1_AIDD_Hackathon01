@@ -111,11 +111,89 @@ Content-Type: application/json
 Ghi các ca: thêm 1–10 suất, thêm từ 11 suất, thêm vượt số suất còn lại, tăng suất lần 3, số suất mới sai, đơn đã tới ngày giao, xem lịch sử.
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# Ca 1: Thêm vượt số suất còn lại (Đơn #5 món 1 giới hạn 60, ngày 2026-12-18 #5+#6 đã giữ 55 -> còn 5; tăng 40 -> 46 -> 409)
+'{"newQuantity":46}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/5/increase -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 2: Thêm 1–10 suất & bằng đúng số suất còn lại (Đơn #5 tăng 40 -> 45, +5 suất * 45.000 = 225.000 -> 200 OK)
+'{"newQuantity":45}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/5/increase -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 3: Thêm từ 11 suất trở lên (Đơn #10 món 3 đơn giá 55.000, tăng 20 -> 35 tức +15 suất: 10*55.000 + 5*49.500 = 797.500 -> 200 OK)
+'{"newQuantity":35}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/10/increase -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 4: Tăng suất 2 lần thành công rồi tăng lần 3 trên Đơn #21 (-> 200, 200, lần 3 -> 409)
+'{"newQuantity":15}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/21/increase -H "Content-Type: application/json" --data-binary "@-"
+'{"newQuantity":20}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/21/increase -H "Content-Type: application/json" --data-binary "@-"
+'{"newQuantity":25}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/21/increase -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 5: Số suất mới sai (<= số suất cũ, thêm > 30 suất, thiếu newQuantity -> 400)
+'{"newQuantity":20}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/7/increase -H "Content-Type: application/json" --data-binary "@-"
+'{"newQuantity":51}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/7/increase -H "Content-Type: application/json" --data-binary "@-"
+'{}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/7/increase -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 6: Đơn đã tới ngày giao (#1 ngày 2026-12-16 -> 409), đơn ngày mai qua giờ chốt bếp (#3 ngày 2026-12-17 -> 409), đơn DELIVERED (#11 -> 409), không tồn tại (#999 -> 404)
+'{"newQuantity":35}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/1/increase -H "Content-Type: application/json" --data-binary "@-"
+'{"newQuantity":28}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/3/increase -H "Content-Type: application/json" --data-binary "@-"
+'{"newQuantity":30}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/11/increase -H "Content-Type: application/json" --data-binary "@-"
+'{"newQuantity":30}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/999/increase -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 7: Xem lịch sử tăng suất lưu trong MySQL của Đơn #21 (-> 200 OK)
+curl.exe --noproxy "*" -s -i http://127.0.0.1:8080/api/orders/21/history
 ```
 
 ```text
-(Kết quả)
+# Kết quả Ca 1 (409 Conflict - vượt suất còn lại, đơn #5 giữ nguyên 40 suất):
+HTTP/1.1 409
+Content-Type: application/json
+{"error":"Added quantity exceeds remaining servings (5 left)"}
+
+# Kết quả Ca 2 (200 OK - thêm 5 suất, phí 100% = 225.000):
+HTTP/1.1 200
+Content-Type: application/json
+{"order":{"id":5,"menuItem":{"id":1,"name":"Com ga xoi mo","unitPrice":45000,"dailyLimit":60},"companyName":"Cong ty Tan Tien","deliveryDate":"2026-12-18","quantity":45,"unitPrice":45000,"baseAmount":1800000,"status":"PENDING","modifyCount":1,"addedAmount":225000,"lateMinutes":0,"serviceFee":0,"vatAmount":0,"totalAmount":0,"deliveredDate":null},"fee":225000,"history":[{"id":1,"orderId":5,"oldQuantity":40,"newQuantity":45,"addedQuantity":5,"fee":225000,"modifiedDate":"2026-12-16"}]}
+
+# Kết quả Ca 3 (200 OK - thêm 15 suất, 10 suất 100% + 5 suất 90% = 797.500):
+HTTP/1.1 200
+Content-Type: application/json
+{"order":{"id":10,"menuItem":{"id":3,"name":"Bun bo Hue","unitPrice":55000,"dailyLimit":40},"companyName":"Cong ty Thanh Cong","deliveryDate":"2026-12-21","quantity":35,"unitPrice":55000,"baseAmount":1100000,"status":"CONFIRMED","modifyCount":1,"addedAmount":797500,"lateMinutes":0,"serviceFee":0,"vatAmount":0,"totalAmount":0,"deliveredDate":null},"fee":797500,"history":[{"id":2,"orderId":10,"oldQuantity":20,"newQuantity":35,"addedQuantity":15,"fee":797500,"modifiedDate":"2026-12-16"}]}
+
+# Kết quả Ca 4 (Đơn #21 tăng lần 1 -> 200, lần 2 -> 200, lần 3 -> 409):
+HTTP/1.1 200
+{"order":{"id":21,...,"quantity":15,"modifyCount":1,"addedAmount":200000,...},"fee":200000,"history":[{"id":3,"orderId":21,"oldQuantity":10,"newQuantity":15,"addedQuantity":5,"fee":200000,"modifiedDate":"2026-12-16"}]}
+
+HTTP/1.1 200
+{"order":{"id":21,...,"quantity":20,"modifyCount":2,"addedAmount":400000,...},"fee":200000,"history":[{"id":3,"orderId":21,"oldQuantity":10,"newQuantity":15,"addedQuantity":5,"fee":200000,"modifiedDate":"2026-12-16"},{"id":4,"orderId":21,"oldQuantity":15,"newQuantity":20,"addedQuantity":5,"fee":200000,"modifiedDate":"2026-12-16"}]}
+
+HTTP/1.1 409
+Content-Type: application/json
+{"error":"Order has already been increased the maximum of 2 times"}
+
+# Kết quả Ca 5 (400 Bad Request cho 3 trường hợp dữ liệu sai):
+HTTP/1.1 400
+{"error":"newQuantity must be greater than current quantity"}
+
+HTTP/1.1 400
+{"error":"Cannot add more than 30 servings in a single modification"}
+
+HTTP/1.1 400
+{"error":"newQuantity is required"}
+
+# Kết quả Ca 6 (409 cho ngày giao đã tới / qua giờ chốt bếp / sai trạng thái, 404 cho đơn không tồn tại):
+HTTP/1.1 409
+{"error":"Cannot increase quantity on or after deliveryDate"}
+
+HTTP/1.1 409
+{"error":"Cannot increase quantity after kitchen cutoff time (deliveryDate must be at least 2 days after today)"}
+
+HTTP/1.1 409
+{"error":"Only PENDING or CONFIRMED orders can increase quantity"}
+
+HTTP/1.1 404
+{"error":"Order not found"}
+
+# Kết quả Ca 7 (200 OK - lấy lịch sử bền vững từ MySQL):
+HTTP/1.1 200
+Content-Type: application/json
+{"orderId":21,"history":[{"id":3,"orderId":21,"oldQuantity":10,"newQuantity":15,"addedQuantity":5,"fee":200000,"modifiedDate":"2026-12-16"},{"id":4,"orderId":21,"oldQuantity":15,"newQuantity":20,"addedQuantity":5,"fee":200000,"modifiedDate":"2026-12-16"}]}
 ```
 
 ---

@@ -47,6 +47,38 @@ button {
   font-weight: 600;
 }
 button.secondary { background: #475569; margin-right: 4px; }
+button.accent { background: #0284c7; }
+.actions-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.subpanel {
+  border-left: 4px solid #0284c7;
+}
+.inline-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.panel-header h3 { margin: 0; }
+.badge-mod {
+  font-size: 12px;
+  color: #0369a1;
+  font-weight: 600;
+}
+.empty-note {
+  color: #64748b;
+  font-size: 14px;
+  padding: 6px 0;
+}
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
 th { background: #f1f5f9; }

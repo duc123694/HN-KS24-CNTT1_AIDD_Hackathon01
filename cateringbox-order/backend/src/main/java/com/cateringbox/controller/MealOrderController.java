@@ -1,7 +1,10 @@
 package com.cateringbox.controller;
 
 import com.cateringbox.dto.CreateOrderRequest;
+import com.cateringbox.dto.IncreaseOrderRequest;
+import com.cateringbox.dto.IncreaseOrderResponse;
 import com.cateringbox.model.MealOrder;
+import com.cateringbox.model.OrderModification;
 import com.cateringbox.service.MealOrderService;
 import java.util.List;
 import java.util.Map;
@@ -35,5 +38,17 @@ public class MealOrderController {
   public Map<String, MealOrder> confirmOrder(@PathVariable Long id) {
     MealOrder confirmed = mealOrderService.confirmOrder(id);
     return Map.of("order", confirmed);
+  }
+
+  @PostMapping("/{id}/increase")
+  public IncreaseOrderResponse increaseOrder(
+      @PathVariable Long id, @RequestBody(required = false) IncreaseOrderRequest request) {
+    return mealOrderService.increaseOrderQuantity(id, request);
+  }
+
+  @GetMapping("/{id}/history")
+  public Map<String, Object> getOrderHistory(@PathVariable Long id) {
+    List<OrderModification> history = mealOrderService.getOrderHistory(id);
+    return Map.of("orderId", id, "history", history);
   }
 }

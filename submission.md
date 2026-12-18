@@ -203,11 +203,108 @@ Content-Type: application/json
 Ghi các ca: giao đúng giờ, phí dịch vụ chạm trần, giao trễ từ 30 phút, số phút trễ sai, giao đơn chưa xác nhận hoặc chưa tới ngày giao, tăng suất sau giờ chốt bếp (theo quyết định của bạn), báo cáo một ngày, báo cáo sai tham số.
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# Ca 1: Giao đơn chưa xác nhận (#2 đang PENDING -> 409), chưa tới ngày giao (#10 ngày 2026-12-21 -> 409), không tồn tại (#999 -> 404)
+'{}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/2/deliver -H "Content-Type: application/json" --data-binary "@-"
+'{}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/10/deliver -H "Content-Type: application/json" --data-binary "@-"
+'{}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/999/deliver -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 2: Số phút giao trễ sai (âm -5 -> 400, chuỗi "abc" -> 400)
+'{"lateMinutes":-5}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/1/deliver -H "Content-Type: application/json" --data-binary "@-"
+'{"lateMinutes":"abc"}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/1/deliver -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 3: Giao đúng giờ (Đơn #1 CONFIRMED, ngày 2026-12-16, subtotal = 1.350.000 -> 5% = 67.500 làm tròn lên 68.000; VAT = 8%*1.418.000 = 113.440 -> 113.000; tổng = 1.531.000)
+curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/1/deliver
+
+# Ca 4: Chặn xác nhận hoặc tăng suất sau khi đã DELIVERED trên Đơn #1 (-> 409)
+curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/1/confirm
+'{"newQuantity":35}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/1/increase -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 5: Giao trễ 29 phút vẫn tính phí dịch vụ (Đơn #20 subtotal = 1.100.000 -> phí DV 55.000, VAT 92.000, tổng 1.247.000)
+'{"lateMinutes":29}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/20/deliver -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 6: Giao trễ từ 30 phút trở lên miễn phí dịch vụ (Xác nhận #2 rồi giao với lateMinutes = 30 -> serviceFee = 0, VAT = 80.000, tổng = 1.080.000)
+curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/2/confirm
+'{"lateMinutes":30}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/2/deliver -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 7: Phí dịch vụ chạm trần 150.000 (Trong init.sql gốc mọi món có dailyLimit*unitPrice <= 2.700.000 nên kiểm chứng chạy thật bằng JUnit test MealOrderBillingTest với subtotal = 3.200.000 -> 5% = 160.000 chạm trần 150.000, VAT = 268.000, tổng = 3.618.000)
+.\gradlew.bat test
+
+# Ca 8: Quy tắc tự quyết – Tăng suất sau giờ chốt bếp cho đơn giao ngày mai (#3 ngày 2026-12-17 == TODAY + 1 -> chặn 409 đúng SPEC.md)
+'{"newQuantity":28}' | curl.exe --noproxy "*" -s -i -X POST http://127.0.0.1:8080/api/orders/3/increase -H "Content-Type: application/json" --data-binary "@-"
+
+# Ca 9: Báo cáo ngày 2026-12-15 (4 đơn, 100 suất, lấp đầy 40%, doanh thu 5.338.000) & ngày 2026-12-16 sau khi giao 3 đơn
+curl.exe --noproxy "*" -s -i "http://127.0.0.1:8080/api/reports/daily?date=2026-12-15"
+curl.exe --noproxy "*" -s -i "http://127.0.0.1:8080/api/reports/daily?date=2026-12-16"
+
+# Ca 10: Báo cáo sai tham số hoặc thiếu ngày (-> 400)
+curl.exe --noproxy "*" -s -i "http://127.0.0.1:8080/api/reports/daily?date=2026-13-01"
+curl.exe --noproxy "*" -s -i "http://127.0.0.1:8080/api/reports/daily"
 ```
 
 ```text
-(Kết quả)
+# Kết quả Ca 1 (409 cho chưa xác nhận / khác ngày giao, 404 cho không tồn tại):
+HTTP/1.1 409
+{"error":"Only CONFIRMED orders can be delivered"}
+
+HTTP/1.1 409
+{"error":"Order can only be delivered on its scheduled deliveryDate"}
+
+HTTP/1.1 404
+{"error":"Order not found"}
+
+# Kết quả Ca 2 (400 Bad Request cho số phút trễ âm hoặc sai kiểu):
+HTTP/1.1 400
+{"error":"lateMinutes must be >= 0"}
+
+HTTP/1.1 400
+{"error":"lateMinutes must be an integer >= 0"}
+
+# Kết quả Ca 3 (200 OK - giao đúng giờ Đơn #1):
+HTTP/1.1 200
+Content-Type: application/json
+{"order":{"id":1,"menuItem":{"id":1,"name":"Com ga xoi mo","unitPrice":45000,"dailyLimit":60},"companyName":"Cong ty An Phat","deliveryDate":"2026-12-16","quantity":30,"unitPrice":45000,"baseAmount":1350000,"status":"DELIVERED","modifyCount":0,"addedAmount":0,"lateMinutes":0,"serviceFee":68000,"vatAmount":113000,"totalAmount":1531000,"deliveredDate":"2026-12-16"}}
+
+# Kết quả Ca 4 (409 Conflict khi xác nhận hoặc tăng suất sau DELIVERED):
+HTTP/1.1 409
+{"error":"Only PENDING orders can be confirmed"}
+
+HTTP/1.1 409
+{"error":"Only PENDING or CONFIRMED orders can increase quantity"}
+
+# Kết quả Ca 5 (200 OK - trễ 29 phút vẫn tính phí dịch vụ 55.000):
+HTTP/1.1 200
+Content-Type: application/json
+{"order":{"id":20,"menuItem":{"id":3,"name":"Bun bo Hue","unitPrice":55000,"dailyLimit":40},"companyName":"Cong ty Duc Thanh","deliveryDate":"2026-12-16","quantity":20,"unitPrice":55000,"baseAmount":1100000,"status":"DELIVERED","modifyCount":0,"addedAmount":0,"lateMinutes":29,"serviceFee":55000,"vatAmount":92000,"totalAmount":1247000,"deliveredDate":"2026-12-16"}}
+
+# Kết quả Ca 6 (200 OK - trễ 30 phút miễn phí dịch vụ serviceFee = 0):
+HTTP/1.1 200
+Content-Type: application/json
+{"order":{"id":2,"menuItem":{"id":2,"name":"Com suon nuong","unitPrice":50000,"dailyLimit":50},"companyName":"Cong ty Minh Long","deliveryDate":"2026-12-16","quantity":20,"unitPrice":50000,"baseAmount":1000000,"status":"DELIVERED","modifyCount":0,"addedAmount":0,"lateMinutes":30,"serviceFee":0,"vatAmount":80000,"totalAmount":1080000,"deliveredDate":"2026-12-16"}}
+
+# Kết quả Ca 7 (JUnit test kiểm chứng phí dịch vụ chạm trần 150.000 cho subtotal 3.200.000):
+MealOrderBillingTest > deliverOrderCapsServiceFeeAt150000AndRoundsUpThousands() PASSED
+BUILD SUCCESSFUL
+
+# Kết quả Ca 8 (409 Conflict - chặn tăng suất đơn giao ngày mai sau giờ chốt bếp đúng SPEC.md):
+HTTP/1.1 409
+Content-Type: application/json
+{"error":"Cannot increase quantity after kitchen cutoff time (deliveryDate must be at least 2 days after today)"}
+
+# Kết quả Ca 9 (200 OK - báo cáo ngày 2026-12-15 & 2026-12-16):
+HTTP/1.1 200
+Content-Type: application/json
+{"date":"2026-12-15","deliveredOrders":4,"deliveredServings":100,"totalDailyLimit":250,"occupancyRate":40,"revenue":5338000}
+
+HTTP/1.1 200
+Content-Type: application/json
+{"date":"2026-12-16","deliveredOrders":3,"deliveredServings":70,"totalDailyLimit":250,"occupancyRate":28,"revenue":3858000}
+
+# Kết quả Ca 10 (400 Bad Request - ngày sai hoặc thiếu tham số date):
+HTTP/1.1 400
+{"error":"date is not a valid calendar date"}
+
+HTTP/1.1 400
+{"error":"date parameter is required (YYYY-MM-DD)"}
 ```
 
 ---
